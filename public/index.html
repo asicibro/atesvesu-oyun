@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Ateş ve Su</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; touch-action: none; }
+  body { font-family: Arial, sans-serif; background:#222; color:#fff; overflow:hidden; }
+  #menu { display:flex; flex-direction:column; align-items:center; justify-content:center; height:100vh; gap:15px; padding:20px; }
+  #menu input { padding:12px; font-size:18px; width:200px; text-align:center; border-radius:8px; border:none; }
+  #menu button { padding:12px 24px; font-size:18px; border-radius:8px; border:none; background:#e67e22; color:#fff; }
+  #roomCodeDisplay { font-size:28px; font-weight:bold; letter-spacing:4px; background:#333; padding:10px 20px; border-radius:8px; }
+  #status { font-size:14px; color:#aaa; }
+  #game { display:none; position:relative; width:100vw; height:100vh; background:#3b6e8f; overflow:hidden; }
+  .player { position:absolute; width:40px; height:40px; border-radius:6px; bottom:50px; }
+  #fire { background:#e74c3c; left:30%; }
+  #water { background:#3498db; left:60%; }
+  .platform { position:absolute; background:#5a3825; height:20px; }
+  #controls { position:fixed; bottom:0; width:100%; display:flex; justify-content:space-between; padding:15px; }
+  #controls button { width:70px; height:70px; border-radius:50%; border:none; background:rgba(255,255,255,0.3); font-size:24px; }
+  #rightControls { display:flex; gap:10px; }
+  #roleLabel { position:fixed; top:10px; left:10px; background:rgba(0,0,0,0.5); padding:6px 12px; border-radius:6px; font-size:14px; }
+</style>
+</head>
+<body>
+
+<div id="menu">
+  <h1>🔥 Ateş ve Su 💧</h1>
+  <button onclick="createRoom()">Oda Kur</button>
+  <div id="status"></div>
+  <hr style="width:100%;opacity:0.2;">
+  <input id="joinInput" placeholder="Oda Kodu Gir" maxlength="4">
+  <button onclick="joinRoom()">Odaya Katıl</button>
+  <div id="roomCodeBox" style="display:none;">
+    <p>Oda Kodun:</p>
+    <div id="roomCodeDisplay"></div>
+    <p style="font-size:13px;color:#aaa;margin-top:10px;">Bu kodu arkadaşına gönder</p>
+  </div>
+</div>
+
+<div id="game">
+  <div id="roleLabel"></div>
+  <div class="platform" style="bottom:0; left:0; width:100%; height:40px;"></div>
+  <div class="platform" style="bottom:120px; left:20%; width:150px;"></div>
+  <div class="platform" style="bottom:220px; left:55%; width:150px;"></div>
+  <div id="fire" class="player"></div>
+  <div id="water" class="player"></div>
+
+  <div id="controls">
+    <button id="leftBtn">◀</button>
+    <div id="rightControls">
+      <button id="jumpBtn">⤴</button>
+      <button id="rightBtn">▶</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+<script>
+const socket = io();
+let myRole = null; // 'fire' or 'water'
+let roomCode = null;
+
+const GRAVITY = 0.6;
+const MOVE_SPEED = 4;
+const JUMP_FORCE = -12;
+
+let myState = { x: window.innerWidth*0.3, y: 0, vy: 0, vx: 0, onGround: true };
+const platforms = [
+  { x:0, y:0, w: window.innerWidth, h:40 },
+];
+
+function createRoom() {
+  socket.emit('createRoom');
+  document.getElementById('status').textContent = 'Oda oluşturuluyor...';
+}
+
+function joinRoom() {
+  const code = document.getElementById('joinInput').value.trim().toUpperCase();
+  if (code.length === 4) {
+    socket.emit('joinRoom', code);
+  }
+}
+
+socket.on('roomCreated', (data) => {
+  roomCode = data.code;
+  myRole = 'fire';
+  document.getElementById('roomCodeBox').style.display = 'block';
+  document.getElementById('roomCodeDisplay').textContent = data.code;
+  document.getElementById('status').textContent = 'Eşleşme bekleniyor...';
+});
+
+socket.on('roomJoined', (data) => {
+  roomCode = data.code;
+  myRole = 'water';
+  startGame();
+});
+
+socket.on('gameStart', () => {
+  startGame();
+});
+
+socket.on('errorMsg', (msg) => {
+  document.getElementById('status').textContent = msg;
+});
+
+function startGame() {
+  document.getElementById('menu').style.display = 'none';
+  document.getElementById('game').style.display = 'block';
+  document.getElementById('roleLabel').textContent = myRole === 'fire' ? '🔥 Sen ATEŞ\'sin' : '💧 Sen SU\'sun';
+  myState.x = myRole === 'fire' ? window.innerWidth*0.3 : window.innerWidth*0.6;
+  requestAnimationFrame(gameLoop);
+}
+
+let keys = { left:false, right:false };
+
+document.getElementById('leftBtn').addEventListener('touchstart', e => { e.preventDefault(); keys.left = true; });
+document.getElementById('leftBtn').addEventListener('touchend', e => { e.preventDefault(); keys.left = false; });
+document.getElementById('rightBtn').addEventListener('touchstart', e => { e.preventDefault(); keys.right = true; });
+document.getElementById('rightBtn').addEventListener('touchend', e => { e.preventDefault(); keys.right = false; });
+document.getElementById('jumpBtn').addEventListener('touchstart', e => {
+  e.preventDefault();
+  if (myState.onGround) { myState.vy = JUMP_FORCE; myState.onGround = false; }
+});
+
+function gameLoop() {
+  if (keys.left) myState.vx = -MOVE_SPEED;
+  else if (keys.right) myState.vx = MOVE_SPEED;
+  else myState.vx = 0;
+
+  myState.vy += GRAVITY;
+  myState.x += myState.vx;
+  myState.y += myState.vy;
+
+  const groundY = 40;
+  if (myState.y <= 0) {
+    myState.y = 0;
+    myState.vy = 0;
+    myState.onGround = true;
+  }
+
+  myState.x = Math.max(0, Math.min(window.innerWidth - 40, myState.x));
+
+  const myEl = document.getElementById(myRole);
+  myEl.style.left = myState.x + 'px';
+  myEl.style.bottom = (groundY + myState.y) + 'px';
+
+  if (roomCode) {
+    socket.emit('playerMove', { code: roomCode, x: myState.x, y: myState.y });
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+socket.on('opponentMove', (data) => {
+  const oppRole = myRole === 'fire' ? 'water' : 'fire';
+  const oppEl = document.getElementById(oppRole);
+  oppEl.style.left = data.x + 'px';
+  oppEl.style.bottom = (40 + data.y) + 'px';
+});
+</script>
+</body>
+  </html>
